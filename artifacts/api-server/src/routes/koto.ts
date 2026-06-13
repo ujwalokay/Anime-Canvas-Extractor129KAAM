@@ -17,47 +17,26 @@ const AJAX_HEADERS = {
   "Accept-Encoding": "identity",
   "Cache-Control": "no-cache",
   "X-Requested-With": "XMLHttpRequest",
+  Origin: "https://anikoto.cz",
+  Referer: "https://anikoto.cz/",
 };
 
-/**
- * Fetches the anikoto.cz watch page for a given slug+ep and extracts all
- * data-link-id attribute values. These are the encrypted CDN player URLs.
- */
-async function fetchLinkIdsFromPage(slug: string, ep: number): Promise<string[]> {
-  const pageUrl = `https://anikoto.cz/watch/${encodeURIComponent(slug)}/ep-${ep}`;
-  const resp = await fetch(pageUrl, {
-    headers: {
-      ...BROWSER_HEADERS,
-      Referer: "https://anikoto.cz/",
-      Host: "anikoto.cz",
-    },
-  });
-  if (!resp.ok) return [];
-  const html = await resp.text();
-
-  const linkIds: string[] = [];
-  const re = /data-link-id="([^"]+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html)) !== null) {
-    const val = m[1].trim();
-    if (val && !linkIds.includes(val)) linkIds.push(val);
-  }
-  return linkIds;
+interface StreamResult {
+  url: string;
+  skipData: unknown;
+  isDub?: boolean;
 }
 
 /**
- * Calls anikoto.cz/ajax/server?get={encryptedUrl} to decrypt an encrypted
- * data-link-id into an actual CDN player URL.
+ * Calls anikoto.cz/ajax/server?get={token} to decrypt a link ID into a CDN URL.
  */
-async function decryptLinkId(encryptedUrl: string): Promise<{ url: string; skipData: unknown } | null> {
+async function decryptLinkId(token: string): Promise<StreamResult | null> {
   const resp = await fetch(
-    `https://anikoto.cz/ajax/server?get=${encodeURIComponent(encryptedUrl)}`,
+    `https://anikoto.cz/ajax/server?get=${encodeURIComponent(token)}`,
     {
       headers: {
         ...AJAX_HEADERS,
-        Origin: "https://anikoto.cz",
         Referer: "https://anikoto.cz/watch/",
-        Host: "anikoto.cz",
       },
     }
   );
@@ -65,23 +44,180 @@ async function decryptLinkId(encryptedUrl: string): Promise<{ url: string; skipD
   const data = (await resp.json()) as {
     status: number;
     result?: { url?: string; skip_data?: unknown };
-    message?: string;
   };
   if (data.status !== 200 || !data.result?.url) return null;
   return { url: data.result.url, skipData: data.result.skip_data ?? null };
 }
 
 /**
- * GET /api/koto/stream?slug={kotoSlug}&ep={episodeNumber}
+ * Given ordered link IDs, decrypt each until one returns a valid URL.
+ */
+async function tryLinkIds(linkIds: string[]): Promise<StreamResult | null> {
+  for (const id of linkIds) {
+    try {
+      const r = await decryptLinkId(id);
+      if (r?.url) return r;
+    } catch {
+      // try next
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses data-link-id values out of server list HTML, ordered sub → hsub → dub.
+ */
+function extractLinkIds(html: string): string[] {
+  const ids: string[] = [];
+  const seenIds = new Set<string>();
+
+  for (const type of ["sub", "hsub", "dub"]) {
+    const typeRe = new RegExp(
+      `data-type="${type}"[\\s\\S]*?(?=data-type="|$)`,
+      "i"
+    );
+    const typeBlock = html.match(typeRe)?.[0] ?? "";
+    const linkRe = /data-link-id="([^"]+)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = linkRe.exec(typeBlock)) !== null) {
+      const id = m[1].trim();
+      if (id && !seenIds.has(id)) {
+        seenIds.add(id);
+        ids.push(id);
+      }
+    }
+  }
+
+  // Fallback: catch any not already found
+  const allRe = /data-link-id="([^"]+)"/g;
+  let m2: RegExpExecArray | null;
+  while ((m2 = allRe.exec(html)) !== null) {
+    const id = m2[1].trim();
+    if (id && !seenIds.has(id)) {
+      seenIds.add(id);
+      ids.push(id);
+    }
+  }
+
+  return ids;
+}
+
+/**
+ * Primary extraction path:
+ *  1. Fetch anikoto.cz/watch/{slug}/ep-{ep} → extract data-id (anime ID)
+ *  2. GET /ajax/episode/list/{animeId} → find episode row for ep → get data-ids token
+ *  3. GET /ajax/server/list?servers={data-ids} → get server list with data-link-id tokens
+ *  4. Decrypt each link ID until one returns a CDN URL
+ */
+async function fetchViaAnikotoNative(slug: string, ep: number): Promise<StreamResult | null> {
+  // Step 1: Watch page → anime ID
+  const pageResp = await fetch(
+    `https://anikoto.cz/watch/${encodeURIComponent(slug)}/ep-${ep}`,
+    {
+      headers: {
+        ...BROWSER_HEADERS,
+        Referer: "https://anikoto.cz/",
+        Host: "anikoto.cz",
+      },
+    }
+  );
+  if (!pageResp.ok) return null;
+  const pageHtml = await pageResp.text();
+
+  const animeIdMatch = pageHtml.match(/data-id="(\d+)"/);
+  if (!animeIdMatch) return null;
+  const animeId = animeIdMatch[1];
+
+  // Step 2: Episode list → data-ids for the requested episode
+  const epListResp = await fetch(
+    `https://anikoto.cz/ajax/episode/list/${animeId}`,
+    {
+      headers: {
+        ...AJAX_HEADERS,
+        Referer: `https://anikoto.cz/watch/${encodeURIComponent(slug)}/ep-${ep}`,
+      },
+    }
+  );
+  if (!epListResp.ok) return null;
+  const epListJson = (await epListResp.json()) as {
+    status: number;
+    result?: string;
+  };
+  const epHtml = epListJson.result ?? "";
+
+  // Find <a ... data-num="{ep}" ... > and pull its data-ids
+  const tagRe = new RegExp(`<a[^>]+data-num="${ep}"[^>]*>`, "i");
+  const tagMatch = epHtml.match(tagRe);
+  if (!tagMatch) return null;
+  const tagStr = tagMatch[0];
+  const dataIdsMatch = tagStr.match(/data-ids="([^"]+)"/);
+  if (!dataIdsMatch) return null;
+  const dataIds = dataIdsMatch[1];
+
+  // Step 3: Server list from data-ids
+  const serverListResp = await fetch(
+    `https://anikoto.cz/ajax/server/list?servers=${encodeURIComponent(dataIds)}`,
+    {
+      headers: {
+        ...AJAX_HEADERS,
+        Referer: `https://anikoto.cz/watch/${encodeURIComponent(slug)}/ep-${ep}`,
+      },
+    }
+  );
+  if (!serverListResp.ok) return null;
+  const serverListJson = (await serverListResp.json()) as {
+    status: number;
+    result?: string;
+  };
+  if (serverListJson.status !== 200) return null;
+  const serverHtml = serverListJson.result ?? "";
+
+  // Step 4: Extract and decrypt link IDs
+  const linkIds = extractLinkIds(serverHtml);
+  if (linkIds.length === 0) return null;
+
+  return await tryLinkIds(linkIds);
+}
+
+/**
+ * Fallback extraction path using mapper.nekostream.site
+ */
+async function fetchViaMapper(malId: string, ep: string): Promise<StreamResult | null> {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const mapperUrl = `https://mapper.nekostream.site/api/mal/${malId}/${ep}/${timestamp}`;
+  const mapperResp = await fetch(mapperUrl, {
+    headers: {
+      ...AJAX_HEADERS,
+      Referer: "https://anikoto.cz/",
+      Host: "mapper.nekostream.site",
+    },
+  });
+  if (!mapperResp.ok) return null;
+
+  const mapperData = (await mapperResp.json()) as Record<string, unknown>;
+
+  let encryptedUrl: string | null = null;
+  let isDub = false;
+
+  for (const [source, data] of Object.entries(mapperData)) {
+    if (source === "status") continue;
+    const d = data as Record<string, { url?: string }> | null;
+    if (d?.sub?.url) { encryptedUrl = d.sub.url; isDub = false; break; }
+    if (!encryptedUrl && d?.dub?.url) { encryptedUrl = d.dub.url; isDub = true; }
+  }
+
+  if (!encryptedUrl) return null;
+
+  const result = await decryptLinkId(encryptedUrl);
+  if (!result?.url) return null;
+  return { ...result, isDub };
+}
+
+/**
+ * GET /api/koto/stream?slug={kotoSlug}&malId={malId}&ep={episodeNumber}
  *
- * Scrapes the anikoto.cz watch page for the given slug + episode number,
- * extracts data-link-id values, then decrypts them via anikoto.cz/ajax/server
- * to get the actual CDN player URL.
- *
- * Returns { url: string, skipData: object|null }
- *
- * Legacy fallback: also accepts malId param and uses mapper.nekostream.site
- * if slug is not provided.
+ * Primary:  native anikoto.cz API pipeline (requires slug)
+ * Fallback: mapper.nekostream.site (requires malId)
  */
 router.get("/koto/stream", async (req, res) => {
   const slug = (req.query.slug as string | undefined)?.trim();
@@ -93,87 +229,33 @@ router.get("/koto/stream", async (req, res) => {
   if (!ep) {
     return res.status(400).json({ error: "ep query param required" });
   }
-
-  // ── Primary path: slug-based page scraping ────────────────────────────────
-  if (slug) {
-    try {
-      const linkIds = await fetchLinkIdsFromPage(slug, parseInt(ep));
-
-      if (linkIds.length === 0) {
-        // Page fetch failed or no links found — try mapper fallback if malId available
-        if (!malId) {
-          return res.status(404).json({ error: "No stream URL found for this episode" });
-        }
-      } else {
-        // Try each link ID until one decrypts successfully
-        for (const linkId of linkIds) {
-          try {
-            const result = await decryptLinkId(linkId);
-            if (result?.url) {
-              return res.json({ url: result.url, skipData: result.skipData });
-            }
-          } catch {
-            // try next
-          }
-        }
-
-        // All link IDs failed decryption
-        if (!malId) {
-          return res.status(404).json({ error: "No stream URL found for this episode" });
-        }
-      }
-    } catch (err: unknown) {
-      if (!malId) {
-        const msg = err instanceof Error ? err.message : "Unknown error";
-        return res.status(502).json({ error: msg });
-      }
-    }
-  }
-
-  // ── Fallback/legacy path: mapper.nekostream.site ──────────────────────────
-  if (!malId) {
+  if (!slug && !malId) {
     return res.status(400).json({ error: "slug or malId query param required" });
   }
 
-  const timestamp = Math.floor(Date.now() / 1000);
+  // ── Primary: native anikoto.cz API (slug-based, no mapper dependency) ─────
+  if (slug) {
+    try {
+      const result = await fetchViaAnikotoNative(slug, parseInt(ep));
+      if (result?.url) {
+        return res.json({ url: result.url, skipData: result.skipData, isDub: result.isDub ?? false });
+      }
+    } catch (err: unknown) {
+      req.log.warn({ err }, "native anikoto pipeline failed, trying mapper fallback");
+    }
+  }
+
+  // ── Fallback: mapper.nekostream.site (malId-based) ─────────────────────────
+  if (!malId) {
+    return res.status(404).json({ error: "No stream URL found for this episode" });
+  }
 
   try {
-    const mapperUrl = `https://mapper.nekostream.site/api/mal/${malId}/${ep}/${timestamp}`;
-    const mapperResp = await fetch(mapperUrl, {
-      headers: {
-        ...AJAX_HEADERS,
-        Origin: "https://anikoto.cz",
-        Referer: "https://anikoto.cz/",
-        Host: "mapper.nekostream.site",
-      },
-    });
-
-    if (!mapperResp.ok) {
-      return res.status(502).json({ error: `Mapper returned ${mapperResp.status}` });
+    const result = await fetchViaMapper(malId, ep);
+    if (result?.url) {
+      return res.json({ url: result.url, skipData: result.skipData, isDub: result.isDub ?? false });
     }
-
-    const mapperData = (await mapperResp.json()) as Record<string, unknown>;
-
-    let encryptedUrl: string | null = null;
-    let isDub = false;
-
-    for (const [source, data] of Object.entries(mapperData)) {
-      if (source === "status") continue;
-      const d = data as Record<string, { url?: string }> | null;
-      if (d?.sub?.url) { encryptedUrl = d.sub.url; isDub = false; break; }
-      if (!encryptedUrl && d?.dub?.url) { encryptedUrl = d.dub.url; isDub = true; }
-    }
-
-    if (!encryptedUrl) {
-      return res.status(404).json({ error: "No stream URL found for this episode" });
-    }
-
-    const result = await decryptLinkId(encryptedUrl);
-    if (!result?.url) {
-      return res.status(502).json({ error: "No URL in server response" });
-    }
-
-    return res.json({ url: result.url, skipData: result.skipData, isDub });
+    return res.status(404).json({ error: "No stream URL found for this episode" });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Unknown error";
     return res.status(502).json({ error: msg });
