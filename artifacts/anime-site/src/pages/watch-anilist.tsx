@@ -156,7 +156,7 @@ export default function WatchAniList() {
   const [jikanLoading, setJikanLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [lang, setLang] = useState<"SUB" | "DUB">("SUB");
-  const [server, setServer] = useState<"HD-1" | "HD-2" | "HD-3" | "GOGO" | "AV" | "KOTO" | "CUSTOM">("HD-1");
+  const [server, setServer] = useState<"HD-1" | "HD-2" | "HD-3" | "GOGO" | "KOTO" | "CUSTOM">("HD-1");
   const [customUrl, setCustomUrl] = useState("");
   const [urlTemplate, setUrlTemplate] = useState("");
   const [templateInput, setTemplateInput] = useState("");
@@ -176,10 +176,6 @@ export default function WatchAniList() {
   const [cdnUrl, setCdnUrl] = useState<string | null>(null);
   const [cdnLoading, setCdnLoading] = useState(false);
   const [cdnNotFound, setCdnNotFound] = useState(false);
-  const [avVideoUrl, setAvVideoUrl] = useState<string | null>(null);
-  const [avDirect, setAvDirect] = useState(false);
-  const [avLoading, setAvLoading] = useState(false);
-  const [avNotFound, setAvNotFound] = useState(false);
   const [kotoSlug, setKotoSlug] = useState("");
   const [kotoSlugInput, setKotoSlugInput] = useState("");
   const [kotoSearchResults, setKotoSearchResults] = useState<{ slug: string; title: string; thumbnail: string }[]>([]);
@@ -188,9 +184,6 @@ export default function WatchAniList() {
   const [kotoPlayerUrl, setKotoPlayerUrl] = useState<string | null>(null);
   const [kotoPlayerLoading, setKotoPlayerLoading] = useState(false);
   const [kotoPlayerError, setKotoPlayerError] = useState<string | null>(null);
-  const [avSlug, setAvSlug] = useState("");
-  const [avSlugInput, setAvSlugInput] = useState("");
-  const [avSeason, setAvSeason] = useState("1");
   const [gogoSearchResults, setGogoSearchResults] = useState<{ slug: string; title: string; thumbnail: string }[]>([]);
   const [gogoSearching, setGogoSearching] = useState(false);
   const [gogoSearchDone, setGogoSearchDone] = useState(false);
@@ -338,7 +331,7 @@ export default function WatchAniList() {
 
   // Auto-advance to next HD server after 10 s if still loading
   useEffect(() => {
-    if (iframeLoaded || server === "CUSTOM" || server === "GOGO" || server === "AV" || server === "KOTO") return;
+    if (iframeLoaded || server === "CUSTOM" || server === "GOGO" || server === "KOTO") return;
     const timer = setTimeout(() => {
       if (autoRetry < totalHd - 1) {
         setAutoRetry((prev) => prev + 1);
@@ -352,7 +345,7 @@ export default function WatchAniList() {
   useEffect(() => {
     const handler = (evt: MessageEvent) => {
       if (evt.data?.type !== "proxy_error") return;
-      if (server === "CUSTOM" || server === "GOGO" || server === "AV" || server === "KOTO") return;
+      if (server === "CUSTOM" || server === "GOGO" || server === "KOTO") return;
       proxyErrRef.current = true;
       if (autoRetry < totalHd - 1) {
         setAutoRetry((prev) => prev + 1);
@@ -491,52 +484,6 @@ export default function WatchAniList() {
     setGogoSearchDone(false);
     setGogoSearching(false);
   }, [server, animeId]);
-
-  // Derive initial AV slug when title changes or AV server is first used
-  useEffect(() => {
-    if (!title) return;
-    const derived = title
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .trim()
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-")
-      .replace(/^-|-$/g, "");
-    setAvSlug(derived);
-    setAvSlugInput(derived);
-  }, [title]);
-
-  // When AV server is selected, fetch the video URL from Firebase via our backend
-  useEffect(() => {
-    if (server !== "AV" || !title) { setAvVideoUrl(null); setAvDirect(false); setAvLoading(false); setAvNotFound(false); return; }
-    setAvVideoUrl(null);
-    setAvDirect(false);
-    setAvNotFound(false);
-    setAvLoading(true);
-    let cancelled = false;
-    const slugToUse = avSlug || title.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim().replace(/\s+/g, "-");
-    const params = new URLSearchParams({ title: slugToUse, ep: String(currentEp) });
-    if (avSeason) params.set("season", avSeason);
-    fetch(`/api/av/video-url?${params}`)
-      .then((r) => r.json())
-      .then((data: { url?: string; slug?: string; direct?: boolean; error?: string }) => {
-        if (cancelled) return;
-        if (data.url) {
-          // Save resolved slug for future episodes
-          if (data.slug && data.slug !== avSlug) {
-            setAvSlug(data.slug);
-            setAvSlugInput(data.slug);
-          }
-          setAvVideoUrl(data.url);
-          setAvDirect(data.direct ?? false);
-        } else {
-          setAvNotFound(true);
-        }
-      })
-      .catch(() => { if (!cancelled) setAvNotFound(true); })
-      .finally(() => { if (!cancelled) setAvLoading(false); });
-    return () => { cancelled = true; };
-  }, [server, avSlug, avSeason, currentEp, title]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function triggerGogoSearch(query: string) {
     if (!query) return;
@@ -875,15 +822,9 @@ export default function WatchAniList() {
               <>
                 <iframe
                   ref={iframeRef}
-                  key={`${animeId}-${anime.idMal ?? "al"}-${currentEp}-${lang}-${server}-${autoRetry}-${server === "CUSTOM" ? customUrl : ""}-${server === "GOGO" ? (cdnLoading ? "loading" : (cdnUrl ?? "fallback")) : ""}-${server === "AV" ? (avLoading ? "av-loading" : (avVideoUrl ?? "av-missing")) : ""}-${server === "KOTO" ? (kotoPlayerLoading ? "koto-loading" : (kotoPlayerUrl ?? "koto-missing")) : ""}`}
+                  key={`${animeId}-${anime.idMal ?? "al"}-${currentEp}-${lang}-${server}-${autoRetry}-${server === "CUSTOM" ? customUrl : ""}-${server === "GOGO" ? (cdnLoading ? "loading" : (cdnUrl ?? "fallback")) : ""}-${server === "KOTO" ? (kotoPlayerLoading ? "koto-loading" : (kotoPlayerUrl ?? "koto-missing")) : ""}`}
                   src={(() => {
                     if (server === "CUSTOM") return customUrl ? `/api/proxy?url=${encodeURIComponent(customUrl)}` : "about:blank";
-                    if (server === "AV") {
-                      if (avLoading || !avVideoUrl) return "about:blank";
-                      // direct=true means it's a URL shortener the proxy can't resolve —
-                      // embed without proxy so the browser follows the redirect itself
-                      return avDirect ? avVideoUrl : `/api/proxy?url=${encodeURIComponent(avVideoUrl)}`;
-                    }
                     if (server === "KOTO") {
                       if (kotoPlayerLoading || !kotoPlayerUrl) return "about:blank";
                       // mewcdn.online has no X-Frame-Options — embed directly
@@ -933,9 +874,8 @@ export default function WatchAniList() {
                   referrerPolicy="no-referrer"
                   title={`${title} Episode ${currentEp}`}
                   onLoad={() => {
-                    // Ignore about:blank that loads while GOGO/AV/KOTO fetches the video URL
+                    // Ignore about:blank that loads while GOGO/KOTO fetches the video URL
                     if (server === "GOGO" && cdnLoading) return;
-                    if (server === "AV" && (avLoading || !avVideoUrl)) return;
                     if (server === "KOTO" && (kotoPlayerLoading || !kotoPlayerUrl)) return;
                     // 200 ms grace period — lets proxy_error postMessage fire first
                     setTimeout(() => {
@@ -1082,13 +1022,6 @@ export default function WatchAniList() {
                               <Play className="w-3.5 h-3.5 fill-current" />
                               Stream via GogoAnimeS
                             </button>
-                            <button
-                              onClick={() => { setServer("AV"); setAllServersFailed(false); setIframeLoaded(false); setAvVideoUrl(null); setAvDirect(false); setAvNotFound(false); }}
-                              className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-purple-400 text-purple-400 hover:bg-purple-400 hover:text-black transition-all uppercase tracking-widest"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              Stream via AnimeVerse
-                            </button>
                           </div>
                           <p className="text-[9px] font-mono text-white/20 max-w-[260px] text-center">
                             Slug: <span className="text-white/40">{deriveGogoSlug(title)}</span>
@@ -1109,47 +1042,13 @@ export default function WatchAniList() {
                               Slug <span className="text-orange-400/60">{gogoSlug}</span> · episode {currentEp}
                             </p>
                             <p className="text-white/20 text-[10px] font-mono max-w-[260px] text-center">
-                              This anime may not be on GogoAnimeS — try AnimeVerse or edit the slug below.
+                              This anime may not be on GogoAnimeS — try KOTO or edit the slug below.
                             </p>
                           </div>
                           <div className="flex flex-wrap gap-2 justify-center mt-2">
-                            <button
-                              onClick={() => { setServer("AV"); setIframeLoaded(false); setAvVideoUrl(null); setAvDirect(false); setAvNotFound(false); }}
-                              className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-purple-400 text-purple-400 hover:bg-purple-400 hover:text-black transition-all uppercase tracking-widest"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              Try AnimeVerse
-                            </button>
                             <button
                               onClick={() => { setServer("CUSTOM"); setAllServersFailed(false); }}
                               className="text-[10px] font-mono px-4 py-1.5 border border-white/15 text-white/30 hover:border-white/40 hover:text-white/60 transition-colors uppercase tracking-widest self-center"
-                            >
-                              Paste URL directly
-                            </button>
-                          </div>
-                        </>
-                      ) : server === "AV" && avNotFound ? (
-                        <>
-                          <div className="text-center space-y-2">
-                            <p className="text-white/70 text-sm font-semibold tracking-wide">Episode not in AnimeVerse</p>
-                            <p className="text-white/30 text-[11px] font-mono uppercase tracking-widest">
-                              Slug: <span className="text-purple-400/60">{avSlug}</span>
-                            </p>
-                            <p className="text-white/20 text-[10px] font-mono">
-                              Try editing the slug in the AV panel below, or use another server.
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap gap-2 justify-center mt-2">
-                            <button
-                              onClick={() => activateGogo()}
-                              className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-orange-400 text-orange-400 hover:bg-orange-400 hover:text-black transition-all uppercase tracking-widest"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              Try GogoAnimeS
-                            </button>
-                            <button
-                              onClick={() => { setServer("CUSTOM"); setAllServersFailed(false); }}
-                              className="text-[10px] font-mono px-4 py-1.5 border border-white/15 text-white/30 hover:border-white/40 hover:text-white/60 transition-colors uppercase tracking-widest"
                             >
                               Paste URL directly
                             </button>
@@ -1168,10 +1067,6 @@ export default function WatchAniList() {
                                 ? "Fetching stream link…"
                                 : server === "GOGO"
                                 ? (cdnUrl ? "Loading stream…" : "Connecting to GogoAnimeS…")
-                                : server === "AV" && avLoading
-                                ? "Looking up episode in AnimeVerse…"
-                                : server === "AV" && avVideoUrl
-                                ? "Loading AnimeVerse stream…"
                                 : server === "KOTO" && kotoPlayerLoading
                                 ? "Fetching AniKoto stream…"
                                 : server === "KOTO" && kotoPlayerError
@@ -1187,7 +1082,6 @@ export default function WatchAniList() {
                             <p className="text-white/30 text-[11px] font-mono mt-1 uppercase tracking-widest">
                               Episode {currentEp} · {lang}
                               {server === "GOGO" && gogoSlug && ` · ${gogoSlug.toUpperCase()}`}
-                              {server === "AV" && avSlug && ` · ${avSlug}`}
                               {server === "KOTO" && kotoSlug && ` · ${kotoSlug}`}
                               {server === "HD-1" && ` · ${HD_SERVERS[autoRetry]}`}
                             </p>
@@ -1312,17 +1206,6 @@ export default function WatchAniList() {
                 }`}
               >
                 GOGO
-              </button>
-              {/* AnimeVerse server */}
-              <button
-                onClick={() => { setServer("AV"); setIframeLoaded(false); setAvVideoUrl(null); setAvDirect(false); setAvNotFound(false); }}
-                className={`text-[10px] font-mono px-2.5 py-1 border transition-colors ${
-                  server === "AV"
-                    ? "border-purple-400 bg-purple-400 text-black"
-                    : "border-purple-400/30 text-purple-400/60 hover:border-purple-400/70 hover:text-purple-400"
-                }`}
-              >
-                AV
               </button>
               {/* AniKoto server */}
               <button
@@ -1493,87 +1376,6 @@ export default function WatchAniList() {
                     Retry
                   </button>
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* AV panel */}
-          {server === "AV" && (
-            <div className="border-b border-white/5 bg-purple-400/[0.03] px-4 py-3 space-y-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[9px] font-mono text-purple-400/60 uppercase tracking-widest shrink-0 w-16">Slug</span>
-                <input
-                  value={avSlugInput}
-                  onChange={(e) => setAvSlugInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      const s = avSlugInput.trim();
-                      setAvSlug(s);
-                      setAvVideoUrl(null);
-                      setAvNotFound(false);
-                      setIframeLoaded(false);
-                    }
-                  }}
-                  placeholder="e.g. tokyo-ghoul"
-                  className="flex-1 bg-white/5 border border-purple-400/20 px-3 py-1.5 text-xs text-white placeholder-white/15 focus:outline-none focus:border-purple-400/50 font-mono"
-                />
-                <button
-                  onClick={() => {
-                    const s = avSlugInput.trim();
-                    setAvSlug(s);
-                    setAvVideoUrl(null);
-                    setAvNotFound(false);
-                    setIframeLoaded(false);
-                  }}
-                  className="text-[10px] font-mono px-2.5 py-1.5 border border-purple-400/30 text-purple-400/60 hover:border-purple-400 hover:text-purple-400 transition-colors shrink-0"
-                >
-                  Load
-                </button>
-              </div>
-              {/* Season row */}
-              <div className="flex items-center gap-2">
-                <span className="text-[9px] font-mono text-purple-400/60 uppercase tracking-widest shrink-0 w-16">Season</span>
-                <div className="flex gap-1">
-                  {["1","2","3","4","5"].map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => {
-                        setAvSeason(s);
-                        setAvVideoUrl(null);
-                        setAvDirect(false);
-                        setAvNotFound(false);
-                        setIframeLoaded(false);
-                      }}
-                      className={`text-[10px] font-mono w-7 py-1 border transition-colors ${
-                        avSeason === s
-                          ? "border-purple-400 bg-purple-400/20 text-purple-300"
-                          : "border-purple-400/20 text-purple-400/40 hover:border-purple-400/50 hover:text-purple-400/70"
-                      }`}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-                <span className="text-[9px] font-mono text-white/20">
-                  AnimeVerse season (anime sequels often share a slug)
-                </span>
-              </div>
-              {avVideoUrl ? (
-                <p className="text-[10px] font-mono text-purple-400/40 pl-[72px]">
-                  → Stream found · S{avSeason}/E{currentEp} · {avDirect ? "direct embed" : "via proxy"}
-                </p>
-              ) : avNotFound ? (
-                <p className="text-[10px] font-mono text-red-400/50 pl-[72px]">
-                  No episode found in S{avSeason} — try a different slug or season.
-                </p>
-              ) : avLoading ? (
-                <p className="text-[10px] font-mono text-purple-400/30 pl-[72px]">
-                  Searching AnimeVerse database…
-                </p>
-              ) : (
-                <p className="text-[10px] font-mono text-white/20 pl-[72px]">
-                  AnimeVerse slug — usually the anime title lowercased with hyphens.
-                </p>
               )}
             </div>
           )}

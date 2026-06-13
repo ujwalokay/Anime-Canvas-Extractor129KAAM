@@ -6,7 +6,6 @@ import communityRouter from "./community";
 import discoveryRouter from "./discovery";
 import proxyRouter from "./proxy";
 import gogoRouter from "./gogo";
-import avRouter from "./av";
 import kotoRouter from "./koto";
 
 const router: IRouter = Router();
@@ -18,7 +17,6 @@ router.use(communityRouter);
 router.use(discoveryRouter);
 router.use(proxyRouter);
 router.use(gogoRouter);
-router.use(avRouter);
 router.use(kotoRouter);
 
 export default router;
