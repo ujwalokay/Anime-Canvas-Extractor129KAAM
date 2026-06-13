@@ -320,9 +320,12 @@ export default function WatchAniList() {
     setAllServersFailed(false);
     proxyErrRef.current = false;
     setVideoState({ paused: true, time: 0, duration: 0, buffered: 0, volume: 1, muted: false });
-    // Reset CDN URL when anything changes so controls always match the current iframe
     setCdnUrl(null);
     setCdnLoading(false);
+    // Reset KOTO player state so stale errors don't persist across episodes/server switches
+    setKotoPlayerUrl(null);
+    setKotoPlayerLoading(false);
+    setKotoPlayerError(null);
   }, [animeId, currentEp, lang, server]);
 
   // Load saved GogoAnimes slug from localStorage; derive suggestion from title if none saved
@@ -594,26 +597,38 @@ export default function WatchAniList() {
     setKotoSearching(false);
   }, [server, animeId]);
 
-  // Fetch CDN player URL via mapper.nekostream.site → anikoto.cz/ajax/server pipeline
+  // Fetch CDN player URL by scraping the anikoto.cz watch page for the slug
   useEffect(() => {
     if (server !== "KOTO") return;
+    const slug = kotoSlug;
     const malId = anime?.idMal;
-    if (!malId) return;
+    // If we have no slug yet but a search is in progress, wait for it
+    if (!slug && kotoSearching) return;
+    if (!slug && !malId) {
+      setKotoPlayerError("No AniKoto slug found for this anime");
+      return;
+    }
     setKotoPlayerUrl(null);
     setKotoPlayerLoading(true);
     setKotoPlayerError(null);
-    fetch(`/api/koto/stream?malId=${malId}&ep=${currentEp}`)
+    const params = new URLSearchParams({ ep: String(currentEp) });
+    if (slug) params.set("slug", slug);
+    if (malId) params.set("malId", String(malId));
+    let cancelled = false;
+    fetch(`/api/koto/stream?${params}`)
       .then((r) => r.json())
       .then((data: { url?: string; error?: string }) => {
+        if (cancelled) return;
         if (data.url) {
           setKotoPlayerUrl(data.url);
         } else {
           setKotoPlayerError(data.error ?? "No player URL found");
         }
       })
-      .catch((e: Error) => setKotoPlayerError(e.message))
-      .finally(() => setKotoPlayerLoading(false));
-  }, [server, anime?.idMal, currentEp]); // eslint-disable-line react-hooks/exhaustive-deps
+      .catch((e: Error) => { if (!cancelled) setKotoPlayerError(e.message); })
+      .finally(() => { if (!cancelled) setKotoPlayerLoading(false); });
+    return () => { cancelled = true; };
+  }, [server, kotoSlug, kotoSearching, anime?.idMal, currentEp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Listen for video state updates from the proxied CDN player via postMessage bridge
   useEffect(() => {
