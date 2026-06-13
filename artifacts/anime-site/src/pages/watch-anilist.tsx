@@ -597,23 +597,25 @@ export default function WatchAniList() {
     setKotoSearching(false);
   }, [server, animeId]);
 
-  // Fetch CDN player URL by scraping the anikoto.cz watch page for the slug
+  // Fetch CDN player URL via mapper.nekostream.site (requires malId)
   useEffect(() => {
     if (server !== "KOTO") return;
     const slug = kotoSlug;
-    const malId = anime?.idMal;
-    // If we have no slug yet but a search is in progress, wait for it
+    // Wait for koto search to complete before giving up on the slug
     if (!slug && kotoSearching) return;
-    if (!slug && !malId) {
-      setKotoPlayerError("No AniKoto slug found for this anime");
+    // Wait for anime data to load — malId is required for the mapper (page scraping doesn't work)
+    if (anime === null) return;
+    const malId = anime?.idMal ?? null;
+    if (!malId) {
+      // Anime loaded but has no MAL ID — KOTO mapper can't be used
+      setKotoPlayerError("No MAL ID for this anime — KOTO unavailable");
       return;
     }
     setKotoPlayerUrl(null);
     setKotoPlayerLoading(true);
     setKotoPlayerError(null);
-    const params = new URLSearchParams({ ep: String(currentEp) });
+    const params = new URLSearchParams({ ep: String(currentEp), malId: String(malId) });
     if (slug) params.set("slug", slug);
-    if (malId) params.set("malId", String(malId));
     let cancelled = false;
     fetch(`/api/koto/stream?${params}`)
       .then((r) => r.json())
@@ -628,7 +630,7 @@ export default function WatchAniList() {
       .catch((e: Error) => { if (!cancelled) setKotoPlayerError(e.message); })
       .finally(() => { if (!cancelled) setKotoPlayerLoading(false); });
     return () => { cancelled = true; };
-  }, [server, kotoSlug, kotoSearching, anime?.idMal, currentEp]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [server, kotoSlug, kotoSearching, anime, currentEp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Listen for video state updates from the proxied CDN player via postMessage bridge
   useEffect(() => {

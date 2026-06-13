@@ -88,6 +88,8 @@ router.get("/koto/stream", async (req, res) => {
   const ep = (req.query.ep as string | undefined)?.trim();
   const malId = (req.query.malId as string | undefined)?.trim();
 
+  req.log.info({ slug, ep, malId }, "koto/stream params");
+
   if (!ep) {
     return res.status(400).json({ error: "ep query param required" });
   }
