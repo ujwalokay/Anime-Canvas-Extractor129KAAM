@@ -893,9 +893,13 @@ export default function WatchAniList() {
                 {/* ── Custom cinematic controls overlay ── */}
                 {iframeLoaded && (
                   <div
-                    className={`absolute inset-0 z-20 select-none ${showControls ? "cursor-default" : "cursor-none"}`}
-                    onMouseMove={resetControlsTimer}
-                    onMouseLeave={() => { if (!videoState.paused) setShowControls(false); }}
+                    className={`absolute inset-0 z-20 select-none ${
+                      videoState.duration > 0
+                        ? (showControls ? "cursor-default" : "cursor-none")
+                        : "pointer-events-none"
+                    }`}
+                    onMouseMove={videoState.duration > 0 ? resetControlsTimer : undefined}
+                    onMouseLeave={videoState.duration > 0 ? (() => { if (!videoState.paused) setShowControls(false); }) : undefined}
                   >
                     {/* Transparent click-to-play/pause area — only active when bridge is connected */}
                     {videoState.duration > 0 && (
@@ -906,15 +910,17 @@ export default function WatchAniList() {
                       />
                     )}
 
-                    {/* Gradient overlays */}
-                    <div className={`absolute inset-0 pointer-events-none transition-opacity duration-300 ${showControls ? "opacity-100" : "opacity-0"}`}>
+                    {/* Gradient overlays — always visible when bridge connected, hidden otherwise */}
+                    <div className={`absolute inset-0 pointer-events-none transition-opacity duration-300 ${(showControls && videoState.duration > 0) ? "opacity-100" : "opacity-0"}`}>
                       <div className="absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-black/60 to-transparent" />
                       <div className="absolute bottom-0 left-0 right-0 h-52 bg-gradient-to-t from-black/90 to-transparent" />
                     </div>
 
-                    {/* Controls panel */}
+                    {/* Controls panel — always visible (pointer-events-auto overrides parent pointer-events-none) */}
                     <div
-                      className={`absolute bottom-0 left-0 right-0 px-4 pb-4 transition-opacity duration-300 ${showControls ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"}`}
+                      className={`absolute bottom-0 left-0 right-0 px-4 pb-4 transition-opacity duration-300 pointer-events-auto ${
+                        (showControls || videoState.duration === 0) ? "opacity-100" : "opacity-0"
+                      }`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       {/* Seek bar — disabled/empty when bridge has no duration yet */}
@@ -1021,6 +1027,13 @@ export default function WatchAniList() {
                             >
                               <Play className="w-3.5 h-3.5 fill-current" />
                               Stream via GogoAnimeS
+                            </button>
+                            <button
+                              onClick={() => { setServer("KOTO"); setAllServersFailed(false); setIframeLoaded(false); }}
+                              className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-teal-400 text-teal-400 hover:bg-teal-400 hover:text-black transition-all uppercase tracking-widest"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              Stream via AniKoto
                             </button>
                           </div>
                           <p className="text-[9px] font-mono text-white/20 max-w-[260px] text-center">
