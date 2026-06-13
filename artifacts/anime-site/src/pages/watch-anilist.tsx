@@ -170,6 +170,8 @@ export default function WatchAniList() {
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [autoRetry, setAutoRetry] = useState(0);
   const [allServersFailed, setAllServersFailed] = useState(false);
+  const [autoSwitchingTo, setAutoSwitchingTo] = useState<"gogo" | "koto" | null>(null);
+  const autoFallbackChainRef = useRef(false);
   const proxyErrRef = useRef(false); // guards onLoad flash when proxy_error fires
   const epListRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -311,6 +313,8 @@ export default function WatchAniList() {
     setIframeLoaded(false);
     setAutoRetry(0);
     setAllServersFailed(false);
+    setAutoSwitchingTo(null);
+    autoFallbackChainRef.current = false;
     proxyErrRef.current = false;
     setVideoState({ paused: true, time: 0, duration: 0, buffered: 0, volume: 1, muted: false });
     setCdnUrl(null);
@@ -360,6 +364,31 @@ export default function WatchAniList() {
     window.addEventListener("message", handler);
     return () => window.removeEventListener("message", handler);
   }, [autoRetry, server, totalHd]);
+
+  // Auto-fallback: all HD servers failed → try GOGO silently (1.5 s indicator then switch)
+  useEffect(() => {
+    if (!allServersFailed) { setAutoSwitchingTo(null); return; }
+    setAutoSwitchingTo("gogo");
+    autoFallbackChainRef.current = true;
+    const timer = setTimeout(() => {
+      setAutoSwitchingTo(null);
+      activateGogo();
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [allServersFailed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-fallback: GOGO cdnNotFound (as part of chain) → try KOTO silently
+  useEffect(() => {
+    if (server !== "GOGO" || !cdnNotFound || cdnUrl || !autoFallbackChainRef.current) return;
+    autoFallbackChainRef.current = false;
+    setAutoSwitchingTo("koto");
+    const timer = setTimeout(() => {
+      setAutoSwitchingTo(null);
+      setServer("KOTO");
+      setIframeLoaded(false);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [server, cdnNotFound, cdnUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load saved URL template from localStorage when anime changes
   useEffect(() => {
@@ -1014,58 +1043,95 @@ export default function WatchAniList() {
                     <div className="relative z-10 flex flex-col items-center gap-4">
                       {allServersFailed ? (
                         <>
-                          <div className="text-center space-y-2">
-                            <p className="text-white/70 text-sm font-semibold tracking-wide">HD servers unavailable</p>
-                            <p className="text-white/30 text-[11px] font-mono uppercase tracking-widest">
-                              Episode not yet indexed on vidsrc
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap gap-2 justify-center">
-                            <button
-                              onClick={() => activateGogo()}
-                              className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-orange-400 text-orange-400 hover:bg-orange-400 hover:text-black transition-all uppercase tracking-widest"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              Stream via GogoAnimeS
-                            </button>
-                            <button
-                              onClick={() => { setServer("KOTO"); setAllServersFailed(false); setIframeLoaded(false); }}
-                              className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-teal-400 text-teal-400 hover:bg-teal-400 hover:text-black transition-all uppercase tracking-widest"
-                            >
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              Stream via AniKoto
-                            </button>
-                          </div>
-                          <p className="text-[9px] font-mono text-white/20 max-w-[260px] text-center">
-                            Slug: <span className="text-white/40">{deriveGogoSlug(title)}</span>
-                            {" · "}edit below if wrong
-                          </p>
-                          <button
-                            onClick={() => { setServer("CUSTOM"); setAllServersFailed(false); }}
-                            className="text-[10px] font-mono px-4 py-1.5 border border-white/15 text-white/30 hover:border-white/40 hover:text-white/60 transition-colors uppercase tracking-widest"
-                          >
-                            Or paste URL directly
-                          </button>
+                          {autoSwitchingTo === "gogo" ? (
+                            <>
+                              <div className="relative w-12 h-12">
+                                <div className="absolute inset-0 rounded-full border-2 border-white/10" />
+                                <div className="absolute inset-0 rounded-full border-2 border-t-orange-400 border-r-transparent border-b-transparent border-l-transparent animate-spin" />
+                              </div>
+                              <div className="text-center space-y-1">
+                                <p className="text-white/70 text-sm font-semibold tracking-wide">HD servers unavailable</p>
+                                <p className="text-orange-400/80 text-[11px] font-mono uppercase tracking-widest">Trying GogoAnimeS…</p>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="text-center space-y-2">
+                                <p className="text-white/70 text-sm font-semibold tracking-wide">HD servers unavailable</p>
+                                <p className="text-white/30 text-[11px] font-mono uppercase tracking-widest">
+                                  Episode not yet indexed on vidsrc
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap gap-2 justify-center">
+                                <button
+                                  onClick={() => activateGogo()}
+                                  className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-orange-400 text-orange-400 hover:bg-orange-400 hover:text-black transition-all uppercase tracking-widest"
+                                >
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                  Stream via GogoAnimeS
+                                </button>
+                                <button
+                                  onClick={() => { setServer("KOTO"); setAllServersFailed(false); setIframeLoaded(false); }}
+                                  className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-teal-400 text-teal-400 hover:bg-teal-400 hover:text-black transition-all uppercase tracking-widest"
+                                >
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                  Stream via AniKoto
+                                </button>
+                              </div>
+                              <p className="text-[9px] font-mono text-white/20 max-w-[260px] text-center">
+                                Slug: <span className="text-white/40">{deriveGogoSlug(title)}</span>
+                                {" · "}edit below if wrong
+                              </p>
+                              <button
+                                onClick={() => { setServer("CUSTOM"); setAllServersFailed(false); }}
+                                className="text-[10px] font-mono px-4 py-1.5 border border-white/15 text-white/30 hover:border-white/40 hover:text-white/60 transition-colors uppercase tracking-widest"
+                              >
+                                Or paste URL directly
+                              </button>
+                            </>
+                          )}
                         </>
                       ) : server === "GOGO" && cdnNotFound && !cdnUrl ? (
                         <>
-                          <div className="text-center space-y-2">
-                            <p className="text-white/70 text-sm font-semibold tracking-wide">Not found on GogoAnimeS</p>
-                            <p className="text-white/30 text-[11px] font-mono uppercase tracking-widest">
-                              Slug <span className="text-orange-400/60">{gogoSlug}</span> · episode {currentEp}
-                            </p>
-                            <p className="text-white/20 text-[10px] font-mono max-w-[260px] text-center">
-                              This anime may not be on GogoAnimeS — try KOTO or edit the slug below.
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap gap-2 justify-center mt-2">
-                            <button
-                              onClick={() => { setServer("CUSTOM"); setAllServersFailed(false); }}
-                              className="text-[10px] font-mono px-4 py-1.5 border border-white/15 text-white/30 hover:border-white/40 hover:text-white/60 transition-colors uppercase tracking-widest self-center"
-                            >
-                              Paste URL directly
-                            </button>
-                          </div>
+                          {autoSwitchingTo === "koto" ? (
+                            <>
+                              <div className="relative w-12 h-12">
+                                <div className="absolute inset-0 rounded-full border-2 border-white/10" />
+                                <div className="absolute inset-0 rounded-full border-2 border-t-teal-400 border-r-transparent border-b-transparent border-l-transparent animate-spin" />
+                              </div>
+                              <div className="text-center space-y-1">
+                                <p className="text-white/70 text-sm font-semibold tracking-wide">Not found on GogoAnimeS</p>
+                                <p className="text-teal-400/80 text-[11px] font-mono uppercase tracking-widest">Trying AniKoto…</p>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="text-center space-y-2">
+                                <p className="text-white/70 text-sm font-semibold tracking-wide">Not found on GogoAnimeS</p>
+                                <p className="text-white/30 text-[11px] font-mono uppercase tracking-widest">
+                                  Slug <span className="text-orange-400/60">{gogoSlug}</span> · episode {currentEp}
+                                </p>
+                                <p className="text-white/20 text-[10px] font-mono max-w-[260px] text-center">
+                                  This anime may not be on GogoAnimeS — try KOTO or edit the slug below.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap gap-2 justify-center mt-2">
+                                <button
+                                  onClick={() => { setServer("KOTO"); setAllServersFailed(false); setIframeLoaded(false); }}
+                                  className="flex items-center gap-2 text-[12px] font-mono font-bold px-6 py-3 border border-teal-400 text-teal-400 hover:bg-teal-400 hover:text-black transition-all uppercase tracking-widest"
+                                >
+                                  <Play className="w-3.5 h-3.5 fill-current" />
+                                  Stream via AniKoto
+                                </button>
+                                <button
+                                  onClick={() => { setServer("CUSTOM"); setAllServersFailed(false); }}
+                                  className="text-[10px] font-mono px-4 py-1.5 border border-white/15 text-white/30 hover:border-white/40 hover:text-white/60 transition-colors uppercase tracking-widest self-center"
+                                >
+                                  Paste URL directly
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </>
                       ) : (
                         <>
